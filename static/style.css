@@ -912,3 +912,122 @@ select:focus-visible {
 .character.eliminated:not(:disabled):hover {
     transform: translateY(-3px);
 }
+
+/* CATEGORY-BASED CHARACTER BOARDS */
+
+.category-panel {
+    background: #16283f;
+    color: #eef2f7;
+    border: 2px solid #405773;
+    border-radius: 18px;
+    padding: 22px;
+    box-shadow: 0 8px 0 #07182b;
+}
+
+.category-heading h2 {
+    margin: 0;
+    color: #ffce46;
+}
+
+.category-heading p {
+    margin: 8px 0 16px;
+    color: #bac9dc;
+}
+
+.category-form,
+.saved-board-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+#category-input,
+#saved-board-select {
+    min-width: 0;
+    flex: 1;
+    border: 1px solid #50647d;
+    border-radius: 10px;
+    background: #223b5a;
+    color: white;
+    padding: 13px 15px;
+    font: inherit;
+}
+
+#category-input::placeholder {
+    color: #aebdd0;
+}
+
+#generate-board-button,
+#load-board-button {
+    border: 0;
+    border-radius: 10px;
+    background: #ffce46;
+    color: #16283f;
+    padding: 13px 17px;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+#load-board-button {
+    background: #344e70;
+    color: white;
+}
+
+#generate-board-button:disabled,
+#load-board-button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.generation-cost {
+    margin: 12px 0;
+    color: #bac9dc;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.category-status {
+    min-height: 1.4em;
+    margin: 8px 0 15px;
+    color: #ffdc70;
+}
+
+.category-status.error {
+    color: #ff9999;
+}
+
+.saved-board-controls {
+    padding-top: 15px;
+    border-top: 1px solid #405773;
+}
+
+.saved-board-controls label {
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+@media (max-width: 650px) {
+    .category-form,
+    .saved-board-controls {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    #generate-board-button,
+    #load-board-button {
+        width: 100%;
+    }
+}

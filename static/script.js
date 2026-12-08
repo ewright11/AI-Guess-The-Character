@@ -13,6 +13,11 @@ let guessMode = false;
 const board = document.getElementById("character-board");
 const answerText = document.getElementById("answer");
 const askAIButton = document.getElementById("ask-ai-button");
+const categoryInput = document.getElementById("category-input");
+const generateBoardButton = document.getElementById("generate-board-button");
+const categoryStatus = document.getElementById("category-status");
+const savedBoardSelect = document.getElementById("saved-board-select");
+const loadBoardButton = document.getElementById("load-board-button");
 
 const questionInput = document.getElementById("question-input");
 const aiFeedback = document.getElementById("ai-feedback");
@@ -249,6 +254,9 @@ async function loadGame() {
 
     const state = await stateResponse.json();
 
+    document.getElementById("board-category").textContent =
+        state.category || "Character Board";
+
     actualRemaining = [...state.remaining];
     remaining = [...actualRemaining];
 
@@ -261,6 +269,164 @@ async function loadGame() {
     updateStats(state.questions_asked);
     updateBoardControls();
     renderBoard();
+}
+
+async function refreshSavedBoards(selectedId = "") {
+    try {
+        const response = await fetch("/api/boards");
+        if (!response.ok) return;
+
+        const savedBoards = await response.json();
+        savedBoardSelect.innerHTML = "";
+
+        if (savedBoards.length === 0) {
+            const option = document.createElement("option");
+            option.value = "";
+            option.textContent = "No saved boards yet";
+            savedBoardSelect.appendChild(option);
+            loadBoardButton.disabled = true;
+            return;
+        }
+
+        savedBoards.forEach(savedBoard => {
+            const option = document.createElement("option");
+            option.value = savedBoard.id;
+            option.textContent =
+                `${savedBoard.category} (${savedBoard.character_count})`;
+            option.selected = savedBoard.id === selectedId;
+            savedBoardSelect.appendChild(option);
+        });
+
+        loadBoardButton.disabled = !savedBoardSelect.value;
+    } catch (error) {
+        console.error("Could not load saved boards:", error);
+    }
+}
+
+function resetBoardView() {
+    questionHistory = [];
+    guessMode = false;
+    autoEliminate = false;
+    autoEliminateToggle.checked = false;
+    hideFeedback();
+    showAnswer(null);
+    renderHistory();
+    answerText.textContent = "Ask a question to begin!";
+    document.getElementById("result-modal").classList.add("hidden");
+}
+
+function setCategoryStatus(message, isError = false) {
+    categoryStatus.textContent = message;
+    categoryStatus.classList.toggle("error", isError);
+}
+
+async function generateCategoryBoard() {
+    const category = categoryInput.value.trim();
+    if (!category) {
+        setCategoryStatus("Enter a category first.", true);
+        categoryInput.focus();
+        return;
+    }
+
+    generateBoardButton.disabled = true;
+    loadBoardButton.disabled = true;
+    generateBoardButton.textContent = "Generating…";
+    setCategoryStatus("Creating the character roster…");
+
+    try {
+        const requestId = crypto.randomUUID().replace(/-/g, "");
+        const boardRequest = fetch("/api/boards/generate", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({category, request_id: requestId})
+        });
+
+        let progressDone = false;
+        let failedProgressChecks = 0;
+        while (!progressDone && failedProgressChecks < 5) {
+            await new Promise(resolve => setTimeout(resolve, 1500));
+            try {
+                const progressResponse = await fetch(
+                    `/api/boards/progress/${requestId}`
+                );
+                if (progressResponse.ok) {
+                    const progress = await progressResponse.json();
+                    progressDone = progress.done;
+                    if (progress.phase === "roster") {
+                        setCategoryStatus("Creating the character roster…");
+                    } else if (progress.phase === "portraits") {
+                        const activeCount = Math.max(
+                            0,
+                            (progress.started || 0) - progress.completed
+                        );
+                        const activity = activeCount
+                            ? ` (${activeCount} in progress)`
+                            : " (waiting for image service)";
+                        setCategoryStatus(
+                            `Generating portraits: ${progress.completed} / ` +
+                            `${progress.total}${activity}…`
+                        );
+                    }
+                } else {
+                    failedProgressChecks += 1;
+                }
+            } catch (error) {
+                failedProgressChecks += 1;
+            }
+        }
+
+        const response = await boardRequest;
+        const result = await response.json();
+        if (!response.ok) {
+            throw new Error(result.error || "Could not generate this board.");
+        }
+
+        resetBoardView();
+        await loadGame();
+        await refreshSavedBoards(result.board_id);
+        const fallbackCount = result.portrait_fallback_count || 0;
+        const portraitNote = fallbackCount
+            ? ` ${fallbackCount} portrait(s) were blocked, so labeled placeholders were used.`
+            : "";
+        setCategoryStatus(
+            `Loaded ${result.character_count} characters for ${result.category}.` +
+            portraitNote
+        );
+    } catch (error) {
+        setCategoryStatus(error.message || "Board generation failed.", true);
+    } finally {
+        generateBoardButton.disabled = false;
+        generateBoardButton.textContent = "Generate Board";
+        loadBoardButton.disabled = !savedBoardSelect.value;
+    }
+}
+
+async function loadSavedBoard() {
+    const boardId = savedBoardSelect.value;
+    if (!boardId) return;
+
+    loadBoardButton.disabled = true;
+    setCategoryStatus("Loading saved board…");
+
+    try {
+        const response = await fetch("/api/boards/load", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({board_id: boardId})
+        });
+        const result = await response.json();
+        if (!response.ok) {
+            throw new Error(result.error || "Could not load that board.");
+        }
+
+        resetBoardView();
+        await loadGame();
+        setCategoryStatus(`Loaded the saved ${result.category} board.`);
+    } catch (error) {
+        setCategoryStatus(error.message || "Could not load that board.", true);
+    } finally {
+        loadBoardButton.disabled = !savedBoardSelect.value;
+    }
 }
 
 function showFeedback(message, suggestion = "") {
@@ -281,7 +447,7 @@ function hideFeedback() {
     aiFeedback.hidden = true;
 }
 
-function interpretQuestion(question) {
+function interpretFallbackQuestion(question) {
     const text = question.toLowerCase().trim();
 
     const supportedQuestions = {
@@ -337,21 +503,47 @@ async function askAIQuestion() {
         return;
     }
 
-    const interpreted = interpretQuestion(question);
-
-    if (!interpreted) {
-        showFeedback(
-            "Try asking about a specific character attribute.",
-            "Does your character wear glasses?"
-        );
-        return;
-    }
-
     askAIButton.disabled = true;
     questionInput.disabled = true;
-    askAIButton.textContent = "Thinking...";
+    askAIButton.textContent = "Interpreting...";
 
     try {
+        const interpretationResponse = await fetch("/api/interpret", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({question})
+        });
+        const interpretation = await interpretationResponse.json();
+
+        let interpreted = interpretation;
+
+        // Keep the practice game playable without a configured AI provider.
+        // This limited fallback accepts only the phrases listed below.
+        if (interpretation.unavailable) {
+            interpreted = interpretFallbackQuestion(question);
+            if (!interpreted) {
+                showFeedback(
+                    interpretation.message ||
+                    "The AI question helper is unavailable. Try a supported example.",
+                    interpretation.suggestion ||
+                    "Does your character wear glasses?"
+                );
+                return;
+            }
+            showFeedback(
+                `${interpretation.message || "AI question help is unavailable."} ` +
+                "I used a built-in example match for this question."
+            );
+        } else if (!interpretationResponse.ok || !interpretation.valid) {
+            showFeedback(
+                interpretation.message ||
+                "Please rephrase as one yes or no question.",
+                interpretation.suggestion || ""
+            );
+            return;
+        }
+
+        askAIButton.textContent = "Checking...";
         const response = await fetch("/api/question", {
             method: "POST",
             headers: {
@@ -371,6 +563,8 @@ async function askAIQuestion() {
             );
             return;
         }
+
+        hideFeedback();
 
         // Update remaining characters
         actualRemaining = [...result.remaining];
@@ -561,6 +755,17 @@ document.getElementById("restart-button")
 document.getElementById("play-again-button")
     .addEventListener("click", restartGame);
 
+generateBoardButton.addEventListener("click", generateCategoryBoard);
+loadBoardButton.addEventListener("click", loadSavedBoard);
+savedBoardSelect.addEventListener("change", () => {
+    loadBoardButton.disabled = !savedBoardSelect.value;
+});
+categoryInput.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !generateBoardButton.disabled) {
+        generateCategoryBoard();
+    }
+});
+
 document.querySelectorAll(".example-question")
     .forEach(button => {
         button.addEventListener("click", () => {
@@ -596,7 +801,7 @@ guessModeButton.addEventListener(
 
 renderHistory();
 
-loadGame().catch(() => {
+loadGame().then(() => refreshSavedBoards()).catch(() => {
     answerText.textContent =
         "Unable to load the game. Check the Flask server.";
 });

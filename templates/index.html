@@ -14,7 +14,7 @@
 <header class="top-bar">
     <div class="logo">
         <h1>GUESS WHO?</h1>
-        <p>AI EDITION · PRACTICE MODE</p>
+        <p>AI EDITION · CHARACTER GUESSING</p>
     </div>
 
     <button id="restart-button" class="restart-btn">
@@ -23,10 +23,51 @@
 </header>
 
 <main>
+    <section class="category-panel" aria-labelledby="category-title">
+        <div class="category-heading">
+            <div>
+                <h2 id="category-title">Create a Character Board</h2>
+                <p>Enter an anime, story, or theme to build a new board.</p>
+            </div>
+        </div>
+
+        <div class="category-form">
+            <label class="visually-hidden" for="category-input">
+                Character category
+            </label>
+            <input
+                id="category-input"
+                type="text"
+                maxlength="80"
+                placeholder="Try One Piece, space explorers, or Greek mythology"
+                autocomplete="off"
+            >
+            <button type="button" id="generate-board-button">
+                Generate Board
+            </button>
+        </div>
+        <p class="generation-cost">
+            Generates 20 portraits. Gemini image generation currently has no
+            free tier and costs about $0.67 per 20-image board at 1K rates.
+            <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer">Check current pricing</a>.
+        </p>
+        <p id="category-status" class="category-status" role="status" aria-live="polite"></p>
+
+        <div class="saved-board-controls">
+            <label for="saved-board-select">Saved boards</label>
+            <select id="saved-board-select">
+                <option value="">No saved boards yet</option>
+            </select>
+            <button type="button" id="load-board-button" disabled>
+                Load Board
+            </button>
+        </div>
+    </section>
+
     <!-- GAME BOARD -->
     <section class="board-section">
         <div class="board-heading">
-            <h2>Your Board</h2>
+            <h2 id="board-category">Practice Characters</h2>
             <span id="board-status">20 / 20 Remaining</span>
         </div>
 

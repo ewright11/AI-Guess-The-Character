@@ -1,5 +1,6 @@
 
 import random
+from character_schema import build_question_schema, character_traits
 
 
 class GuessWhoGame:
@@ -19,39 +20,25 @@ class GuessWhoGame:
         if self.game_over:
             return {"error": "The game is over."}
 
-        allowed = {
-            "gender": ["male", "female"],
-            "hair": ["black", "brown", "blonde", "red"],
-            "eye_color": ["brown", "blue", "green", "hazel"],
-            "clothing_color": [
-                "red", "blue", "green", "yellow",
-                "purple", "orange", "black", "white"
-            ],
-            "hair_length": ["short", "medium", "long"],
-            "face_shape": ["round", "oval", "square"],
-            "glasses": [True, False],
-            "hat": [True, False],
-            "beard": [True, False],
-            "earrings": [True, False]
-        }
+        allowed = build_question_schema(self.characters)
 
         if attribute not in allowed:
             return {"error": "Invalid attribute."}
 
-        if type(value) is not type(allowed[attribute][0]):
+        if not any(
+            type(candidate) is type(value) and candidate == value
+            for candidate in allowed[attribute]
+        ):
             return {"error": "Invalid value."}
 
-        if value not in allowed[attribute]:
-            return {"error": "Invalid value."}
-
-        answer = self.secret[attribute] == value
+        answer = character_traits(self.secret).get(attribute) == value
         self.questions_asked += 1
 
         self.remaining = [
             character["id"]
             for character in self.characters
             if character["id"] in self.remaining
-            and (character[attribute] == value) == answer
+            and (character_traits(character).get(attribute) == value) == answer
         ]
 
         return {
