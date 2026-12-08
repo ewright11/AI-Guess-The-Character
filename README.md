@@ -57,3 +57,14 @@ The base game can run without AI keys. Gemini uses `GEMINI_API_KEY` and `GEMINI_
 Enter a category such as `One Piece` in the board creator and choose **Generate Board**. Gemini creates a 20-character roster with question traits. OpenAI then generates and saves a matching portrait for every character. Portraits are requested two at a time, and the page shows how many have completed and how many requests are active. If OpenAI blocks a safe portrait prompt, the app tries one alternate family-friendly prompt before using a labeled placeholder. Saved boards appear in the selector so they can be loaded again without generating another set of portraits.
 
 Image generation is a paid API feature. The model field can be left blank; the app defaults to OpenAI's `gpt-image-2.6-flare` model with low quality and 1024×1024 JPEG output. Portrait generation stops if the OpenAI API key or account has no available access or balance. Pricing can change; check [OpenAI API pricing](https://developers.openai.com/api/docs/pricing) before generating a board.
+
+
+for the new code you might need to do these steps in the terminal to run it 
+
+deactivate
+py --version
+py -m venv .venv-ai
+.\.venv-ai\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python App.py
