@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 import uuid
 from threading import Lock
-from flask import Flask, render_template, request, jsonify, session
+from flask import Flask, render_template, request, jsonify, session # type: ignore
 from Game import GuessWhoGame, VersusGame
 from ai import answer_open_question, interpret_question
 from character_generation import BoardGenerationError, generate_character_board
