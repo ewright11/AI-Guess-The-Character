@@ -40,6 +40,9 @@ const versusButton = document.getElementById("versus-button");
 const difficultySlider = document.getElementById("difficulty-slider");
 const difficultyValue = document.getElementById("difficulty-value");
 const playerCharacterName = document.getElementById("player-character-name");
+const playerCharacterSidebar = document.getElementById("player-character-sidebar");
+const playerCharacterImage = document.getElementById("player-character-image");
+const sidebarCharacterName = document.getElementById("sidebar-character-name");
 const aiRemainingCount = document.getElementById("ai-remaining-count");
 const aiQuestionBox = document.getElementById("ai-question-box");
 const aiQuestionText = document.getElementById("ai-question-text");
@@ -840,6 +843,7 @@ function showResult(icon, title, message) {
     document.getElementById("play-again-button").focus();
 }
 
+
 function renderVersus() {
     versusSetup.hidden = versus !== null;
     versusGame.hidden = versus === null;
@@ -848,6 +852,12 @@ function renderVersus() {
     versusButton.classList.toggle("active", pickingCharacter);
 
     if (!versus) {
+
+        // Hide and reset the character sidebar.
+        playerCharacterSidebar.hidden = true;
+        playerCharacterImage.removeAttribute("src");
+        sidebarCharacterName.textContent = "";
+
         versusTurnLabel.textContent =
             pickingCharacter ? "Pick Your Character" : "Classic Mode";
         return;
@@ -856,11 +866,31 @@ function renderVersus() {
     const playerCharacter = characters.find(
         character => character.id === versus.player_character_id
     );
+
     playerCharacterName.textContent =
         playerCharacter ? playerCharacter.name : "?";
+
+    // Display the player's selected character.
+    if (playerCharacter) {
+        playerCharacterSidebar.hidden = false;
+
+        playerCharacterImage.src =
+            `/static/${playerCharacter.image}`;
+
+        playerCharacterImage.alt = playerCharacter.name;
+
+        sidebarCharacterName.textContent =
+            playerCharacter.name;
+    } else {
+        playerCharacterSidebar.hidden = true;
+        playerCharacterImage.removeAttribute("src");
+        sidebarCharacterName.textContent = "";
+    }
+
     aiRemainingCount.textContent = versus.ai_remaining_count;
 
     const aiTurn = versus.turn === "ai" && !gameOver;
+
     versusTurnLabel.textContent =
         gameOver ? "Game Over" : aiTurn ? "AI's Turn" : "Your Turn";
 
@@ -871,6 +901,7 @@ function renderVersus() {
     questionInput.disabled = playerLocked();
     guessModeButton.disabled = playerLocked();
 }
+
 
 function toggleVersusPicking() {
     if (versus) return;

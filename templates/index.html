@@ -103,7 +103,28 @@
             </button>
         </div>
 
-        <div id="character-board"></div>
+        
+        <div class="board-layout">
+
+            <!-- PLAYER'S SECRET CHARACTER -->
+            <aside id="player-character-sidebar" hidden>
+                <h3>Your Character</h3>
+
+                <div class="player-portrait">
+                    <img id="player-character-image"
+                        alt="Your selected character">
+                </div>
+
+                <h4 id="sidebar-character-name"></h4>
+
+                <p>The AI is trying to guess this character.</p>
+            </aside>
+
+            <!-- MAIN CHARACTER BOARD -->
+            <div id="character-board"></div>
+
+        </div>
+
 
         <p class="board-instructions" id="board-instructions">
             Click a character to eliminate or restore them.
