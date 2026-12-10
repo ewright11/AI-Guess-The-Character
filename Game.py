@@ -47,6 +47,18 @@ class GuessWhoGame:
             "questions_asked": self.questions_asked
         }
 
+    def record_open_question(self):
+        """Count a question Gemini answered directly. No characters are
+        eliminated, because only the secret character was checked."""
+        if self.game_over:
+            return {"error": "The game is over."}
+
+        self.questions_asked += 1
+        return {
+            "remaining": self.remaining,
+            "questions_asked": self.questions_asked
+        }
+
     def guess_character(self, character_id):
         if self.game_over:
             return {"error": "The game is over."}
@@ -80,6 +92,15 @@ class VersusGame(GuessWhoGame):
             return {"error": "It's the AI's turn."}
 
         result = super().ask_question(attribute, value)
+        if "error" not in result:
+            self.turn = "ai"
+        return result
+
+    def record_open_question(self):
+        if self.turn != "player":
+            return {"error": "It's the AI's turn."}
+
+        result = super().record_open_question()
         if "error" not in result:
             self.turn = "ai"
         return result

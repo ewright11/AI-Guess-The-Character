@@ -557,11 +557,17 @@ async function askAIQuestion() {
         });
         const interpretation = await interpretationResponse.json();
 
-        let interpreted = interpretation;
+                let interpreted = interpretation;
+
+        // Questions the saved traits can't cover are sent to Gemini,
+        // which answers about the secret character directly.
+        const lookup = interpretation.needs_lookup === true;
 
         // Keep the practice game playable without a configured AI provider.
         // This limited fallback accepts only the phrases listed below.
-        if (interpretation.unavailable) {
+        if (lookup) {
+            // Handled below.
+        } else if (interpretation.unavailable) {
             interpreted = interpretFallbackQuestion(question);
             if (!interpreted) {
                 showFeedback(
@@ -585,28 +591,43 @@ async function askAIQuestion() {
             return;
         }
 
-        askAIButton.textContent = "Checking...";
-        const response = await fetch("/api/question", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-                attribute: interpreted.attribute,
-                value: interpreted.value
+        askAIButton.textContent = lookup ? "Asking Gemini..." : "Checking...";
+        const response = lookup
+            ? await fetch("/api/question/open", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({question})
             })
-        });
+            : await fetch("/api/question", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    attribute: interpreted.attribute,
+                    value: interpreted.value
+                })
+            });
 
         const result = await response.json();
 
         if (!response.ok) {
             showFeedback(
-                result.error || "Question failed."
+                result.error || result.message || "Question failed."
             );
             return;
         }
 
         hideFeedback();
+
+        if (lookup && autoEliminate) {
+            showFeedback(
+                "Gemini answered this one from the character's name, " +
+                "details, and portrait, so nobody was eliminated " +
+                "automatically. Turn off auto-elimination to grey out " +
+                "characters yourself."
+            );
+        }
 
         // Update remaining characters
         actualRemaining = [...result.remaining];

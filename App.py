@@ -5,7 +5,7 @@ import uuid
 from threading import Lock
 from flask import Flask, render_template, request, jsonify, session
 from Game import GuessWhoGame, VersusGame
-from ai import interpret_question
+from ai import answer_open_question, interpret_question
 from character_generation import BoardGenerationError, generate_character_board
 from character_schema import build_question_schema
 
@@ -247,6 +247,40 @@ def answer_ai():
 
     save_game(game)
     return jsonify({**result, "state": versus_state(game)})
+
+@app.route("/api/question/open", methods=["POST"])
+def ask_open_question():
+    data = request.get_json(silent=True) or {}
+    question = data.get("question", "")
+    if not isinstance(question, str) or not question.strip():
+        return jsonify({"error": "Please enter a question."}), 400
+    if len(question) > 300:
+        return jsonify({"error": "Please ask a shorter question."}), 400
+
+    game = get_game()
+
+    # Check whose turn it is before spending a Gemini call.
+    if game.game_over:
+        return jsonify({"error": "The game is over."}), 400
+    if isinstance(game, VersusGame) and game.turn != "player":
+        return jsonify({"error": "It's the AI's turn."}), 400
+
+    image = game.secret.get("image")
+    image_path = (
+        Path(__file__).parent / "static" / image if image else None
+    )
+    result = answer_open_question(
+        question.strip(), game.secret, get_active_category(), image_path
+    )
+    if "answer" not in result:
+        return jsonify(result), 503 if result.get("unavailable") else 422
+
+    recorded = game.record_open_question()
+    if "error" in recorded:
+        return jsonify(recorded), 400
+
+    save_game(game)
+    return jsonify({**recorded, "answer": result["answer"]})
 
 @app.route("/api/interpret", methods=["POST"])
 def interpret():
