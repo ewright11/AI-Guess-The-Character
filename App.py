@@ -4,7 +4,7 @@ import re
 import uuid
 from threading import Lock
 from flask import Flask, render_template, request, jsonify, session
-from Game import GuessWhoGame
+from Game import GuessWhoGame, VersusGame
 from ai import interpret_question
 from character_generation import BoardGenerationError, generate_character_board
 from character_schema import build_question_schema
@@ -22,9 +22,27 @@ with open(DATA_FILE, encoding="utf-8") as file:
     characters = json.load(file)
 
 
+VERSUS_FIELDS = (
+    "player_character_id", "difficulty", "ai_remaining",
+    "ai_questions_asked", "pending_question", "turn", "winner"
+)
+
+
+def make_game(active_characters):
+    """Rebuild the right kind of game for this session."""
+    versus = session.get("versus")
+    if not versus:
+        return GuessWhoGame(active_characters)
+
+    game = VersusGame(active_characters, versus["player_character_id"])
+    for field in VERSUS_FIELDS:
+        setattr(game, field, versus[field])
+    return game
+
+
 def get_game():
     active_characters = get_active_characters()
-    game = GuessWhoGame(active_characters)
+    game = make_game(active_characters)
 
     if "secret_id" not in session:
         session["secret_id"] = game.secret["id"]
@@ -82,6 +100,10 @@ def save_game(game):
     session["remaining"] = game.remaining
     session["questions_asked"] = game.questions_asked
     session["game_over"] = game.game_over
+    if isinstance(game, VersusGame):
+        session["versus"] = {
+            field: getattr(game, field) for field in VERSUS_FIELDS
+        }
 
 
 @app.route("/")
@@ -102,7 +124,8 @@ def get_state():
         "questions_asked": game.questions_asked,
         "game_over": game.game_over,
         "board_id": session.get("board_id", "practice"),
-        "category": get_active_category()
+        "category": get_active_category(),
+        "versus": versus_state(game)
     })
 
 
@@ -147,6 +170,7 @@ def guess():
 
 @app.route("/api/restart", methods=["POST"])
 def restart():
+    session.pop("versus", None)  # New Game returns to the classic mode.
     game = GuessWhoGame(get_active_characters())
     save_game(game)
     return jsonify({
@@ -154,6 +178,75 @@ def restart():
         "questions_asked": 0,
         "game_over": False
     })
+
+def versus_state(game):
+    """The versus details the page needs, or None in classic mode."""
+    if not isinstance(game, VersusGame):
+        return None
+
+    state = {
+        "player_character_id": game.player_character_id,
+        "difficulty": game.difficulty,
+        "turn": game.turn,
+        "ai_question": (
+            game.pending_question["text"] if game.pending_question else None
+        ),
+        "ai_remaining_count": len(game.ai_remaining),
+        "ai_questions_asked": game.ai_questions_asked,
+        "winner": game.winner
+    }
+    if game.game_over:
+        state["ai_secret_name"] = game.secret["name"]
+    return state
+
+
+@app.route("/api/versus/start", methods=["POST"])
+def start_versus():
+    data = request.get_json(silent=True) or {}
+    character_id = data.get("character_id")
+    difficulty = data.get("difficulty", 3)
+
+    active_characters = get_active_characters()
+    if type(character_id) is not int or not any(
+        c["id"] == character_id for c in active_characters
+    ):
+        return jsonify({"error": "Choose a character from the board."}), 400
+
+    if type(difficulty) is not int or not 0 <= difficulty <= 5:
+        return jsonify({"error": "Difficulty must be 0 to 5."}), 400
+
+    game = VersusGame(active_characters, character_id, difficulty)
+    save_game(game)
+    return jsonify(versus_state(game))
+
+
+@app.route("/api/versus/ai-turn", methods=["POST"])
+def ai_turn():
+    game = get_game()
+    if not isinstance(game, VersusGame):
+        return jsonify({"error": "Start a versus game first."}), 400
+
+    result = game.ai_take_turn(get_active_category())
+    if "error" in result:
+        return jsonify(result), 400
+
+    save_game(game)
+    return jsonify({**result, "state": versus_state(game)})
+
+
+@app.route("/api/versus/answer", methods=["POST"])
+def answer_ai():
+    data = request.get_json(silent=True) or {}
+    game = get_game()
+    if not isinstance(game, VersusGame):
+        return jsonify({"error": "Start a versus game first."}), 400
+
+    result = game.answer_ai_question(data.get("answer"))
+    if "error" in result:
+        return jsonify(result), 400
+
+    save_game(game)
+    return jsonify({**result, "state": versus_state(game)})
 
 @app.route("/api/interpret", methods=["POST"])
 def interpret():

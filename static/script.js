@@ -9,6 +9,10 @@ let questionHistory = [];
 let autoEliminate = false;
 let guessMode = false;
 
+// Versus mode: the server's versus state, or null in classic mode.
+let versus = null;
+let pickingCharacter = false;
+
 
 const board = document.getElementById("character-board");
 const answerText = document.getElementById("answer");
@@ -28,6 +32,19 @@ const autoEliminateToggle = document.getElementById("auto-eliminate");
 const eliminationStatus = document.getElementById("elimination-status");
 const guessModeButton = document.getElementById("guess-mode-button");
 const boardInstructions = document.getElementById("board-instructions");
+
+const versusTurnLabel = document.getElementById("versus-turn-label");
+const versusSetup = document.getElementById("versus-setup");
+const versusGame = document.getElementById("versus-game");
+const versusButton = document.getElementById("versus-button");
+const difficultySlider = document.getElementById("difficulty-slider");
+const difficultyValue = document.getElementById("difficulty-value");
+const playerCharacterName = document.getElementById("player-character-name");
+const aiRemainingCount = document.getElementById("ai-remaining-count");
+const aiQuestionBox = document.getElementById("ai-question-box");
+const aiQuestionText = document.getElementById("ai-question-text");
+const aiAnswerYes = document.getElementById("ai-answer-yes");
+const aiAnswerNo = document.getElementById("ai-answer-no");
 
 const attributeValues = {
     gender: ["male", "female"],
@@ -84,7 +101,7 @@ function toggleCharacter(id) {
 
     }
 
-    updateStats(questionHistory.length);
+    updateStats(playerQuestionCount());
     renderBoard();
 }
 
@@ -98,6 +115,10 @@ function renderBoard() {
 
         if (!remaining.includes(character.id)) {
             card.classList.add("eliminated");
+        }
+        
+        if (versus && character.id === versus.player_character_id) {
+            card.classList.add("player-character");
         }
 
         const avatar = document.createElement("div");
@@ -123,14 +144,17 @@ function renderBoard() {
 
         const isRemaining = remaining.includes(character.id);
 
-        card.disabled =
+        card.disabled = !pickingCharacter && (
             gameOver ||
             (guessMode && !isRemaining) ||
-            (autoEliminate && !guessMode);
+            (autoEliminate && !guessMode)
+        );
 
         card.setAttribute(
             "aria-label",
-            guessMode
+            pickingCharacter
+                ? `Play as ${character.name}`
+                : guessMode
                 ? `Guess ${character.name}`
                 : isRemaining
                     ? `Eliminate ${character.name}`
@@ -138,6 +162,11 @@ function renderBoard() {
         );
 
         card.addEventListener("click", () => {
+            if (pickingCharacter) {
+                startVersus(character.id);
+                return;
+            }
+
             if (gameOver) return;
 
             if (guessMode) {
@@ -152,6 +181,10 @@ function renderBoard() {
 
         board.appendChild(card);
     });
+}
+
+function playerQuestionCount() {
+    return questionHistory.filter(entry => !entry.ai).length;
 }
 
 function showAnswer(answer) {
@@ -181,7 +214,8 @@ function renderHistory() {
         row.className = "history-entry";
 
         const question = document.createElement("span");
-        question.textContent = entry.question;
+        question.textContent =
+            entry.ai ? `AI: ${entry.question}` : entry.question;
 
         const answer = document.createElement("span");
         answer.className =
@@ -262,13 +296,21 @@ async function loadGame() {
 
     gameOver = state.game_over;
     guessMode = false;
+    pickingCharacter = false;
+    versus = state.versus;
 
     askAIButton.disabled = gameOver;
     questionInput.disabled = gameOver;
 
     updateStats(state.questions_asked);
     updateBoardControls();
+    renderVersus();
     renderBoard();
+
+    // Resume if the page was reloaded during the AI's turn.
+    if (versus && versus.turn === "ai" && !versus.ai_question && !gameOver) {
+        takeAITurn();
+    }
 }
 
 async function refreshSavedBoards(selectedId = "") {
@@ -591,6 +633,11 @@ async function askAIQuestion() {
         // Clear the text box
         questionInput.value = "";
 
+        if (versus) {
+            versus.turn = "ai";
+            takeAITurn();
+        }
+
     } catch (error) {
         console.error(error);
 
@@ -599,9 +646,10 @@ async function askAIQuestion() {
         );
 
     } finally {
-        askAIButton.disabled = gameOver;
-        questionInput.disabled = gameOver;
+        askAIButton.disabled = playerLocked();
+        questionInput.disabled = playerLocked();
         askAIButton.textContent = "Ask Question";
+        if (versus) renderVersus();
     }
 }
 
@@ -633,13 +681,16 @@ async function guessCharacter(id, name) {
         askAIButton.disabled = true;
         questionInput.disabled = true;
 
+        if (versus) renderVersus();
+
         renderBoard();
 
         document.getElementById("result-icon").textContent =
             result.correct ? "🏆" : "🎭";
 
         document.getElementById("result-title").textContent =
-            result.correct ? "You Win!" : "Not Quite!";
+            result.correct ? "You Win!"
+                : versus ? "The AI Wins!" : "Not Quite!";
 
         document.getElementById("result-message").textContent =
             result.correct
@@ -689,7 +740,7 @@ function updateBoardControls() {
     autoEliminateToggle.checked = autoEliminate;
     autoEliminateToggle.disabled = gameOver;
 
-    guessModeButton.disabled = gameOver;
+    guessModeButton.disabled = playerLocked() || pickingCharacter;
 
     eliminationStatus.textContent = autoEliminate
         ? "Automatic Mode"
@@ -704,7 +755,12 @@ function updateBoardControls() {
         ? "Cancel Guess"
         : "Guess Character";
 
-    if (guessMode) {
+    if (pickingCharacter) {
+
+        boardInstructions.textContent =
+            "Click the character you want to play as.";
+
+    } else if (guessMode) {
 
         boardInstructions.textContent =
             "Select a character to make your final guess.";
@@ -736,7 +792,7 @@ function changeEliminationMode() {
     }
 
     updateBoardControls();
-    updateStats(questionHistory.length);
+    updateStats(playerQuestionCount());
     renderBoard();
 }
 
@@ -748,6 +804,187 @@ function toggleGuessMode() {
     updateBoardControls();
     renderBoard();
 }
+
+// PLAY VS AI
+
+function playerLocked() {
+    return gameOver || (versus !== null && versus.turn === "ai");
+}
+
+function showResult(icon, title, message) {
+    document.getElementById("result-icon").textContent = icon;
+    document.getElementById("result-title").textContent = title;
+    document.getElementById("result-message").textContent = message;
+    document.getElementById("result-modal").classList.remove("hidden");
+    document.getElementById("play-again-button").focus();
+}
+
+function renderVersus() {
+    versusSetup.hidden = versus !== null;
+    versusGame.hidden = versus === null;
+
+    versusButton.textContent = pickingCharacter ? "Cancel" : "Play vs AI";
+    versusButton.classList.toggle("active", pickingCharacter);
+
+    if (!versus) {
+        versusTurnLabel.textContent =
+            pickingCharacter ? "Pick Your Character" : "Classic Mode";
+        return;
+    }
+
+    const playerCharacter = characters.find(
+        character => character.id === versus.player_character_id
+    );
+    playerCharacterName.textContent =
+        playerCharacter ? playerCharacter.name : "?";
+    aiRemainingCount.textContent = versus.ai_remaining_count;
+
+    const aiTurn = versus.turn === "ai" && !gameOver;
+    versusTurnLabel.textContent =
+        gameOver ? "Game Over" : aiTurn ? "AI's Turn" : "Your Turn";
+
+    aiQuestionBox.hidden = !(aiTurn && versus.ai_question);
+    aiQuestionText.textContent = versus.ai_question || "";
+
+    askAIButton.disabled = playerLocked();
+    questionInput.disabled = playerLocked();
+    guessModeButton.disabled = playerLocked();
+}
+
+function toggleVersusPicking() {
+    if (versus) return;
+
+    pickingCharacter = !pickingCharacter;
+    guessMode = false;
+
+    updateBoardControls();
+    renderVersus();
+    renderBoard();
+}
+
+async function startVersus(characterId) {
+    pickingCharacter = false;
+
+    try {
+        const response = await fetch("/api/versus/start", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+                character_id: characterId,
+                difficulty: Number(difficultySlider.value)
+            })
+        });
+        const result = await response.json();
+
+        if (!response.ok) {
+            answerText.textContent =
+                result.error || "Could not start the game.";
+            updateBoardControls();
+            renderVersus();
+            renderBoard();
+            return;
+        }
+
+        resetBoardView();
+        await loadGame();
+        answerText.textContent = "You go first. Ask a question!";
+    } catch (error) {
+        answerText.textContent = "Could not reach the game server.";
+    }
+}
+
+async function takeAITurn() {
+    versusTurnLabel.textContent = "AI is thinking...";
+
+    try {
+        const response = await fetch("/api/versus/ai-turn", {
+            method: "POST"
+        });
+        const result = await response.json();
+
+        if (!response.ok) {
+            answerText.textContent =
+                result.error || "The AI couldn't take its turn.";
+            return;
+        }
+
+        versus = result.state;
+
+        if (result.type === "guess") {
+            gameOver = true;
+            updateBoardControls();
+
+            const guessed = characters.find(
+                character => character.id === result.character_id
+            );
+            const guessedName = guessed ? guessed.name : "someone";
+
+            if (result.correct) {
+                showResult(
+                    "🤖", "The AI Wins!",
+                    `The AI guessed ${guessedName} after ` +
+                    `${versus.ai_questions_asked} questions. ` +
+                    `Its character was ${versus.ai_secret_name}.`
+                );
+            } else {
+                showResult(
+                    "🏆", "You Win!",
+                    `The AI wrongly guessed ${guessedName}. ` +
+                    `Its character was ${versus.ai_secret_name}.`
+                );
+            }
+        }
+
+        renderVersus();
+        renderBoard();
+    } catch (error) {
+        answerText.textContent = "Could not reach the game server.";
+    }
+}
+
+async function answerAIQuestion(answer) {
+    if (!versus || !versus.ai_question) return;
+
+    const questionText = versus.ai_question;
+    aiAnswerYes.disabled = true;
+    aiAnswerNo.disabled = true;
+
+    try {
+        const response = await fetch("/api/versus/answer", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({answer})
+        });
+        const result = await response.json();
+
+        if (!response.ok) {
+            answerText.textContent =
+                result.error || "Could not send your answer.";
+            return;
+        }
+
+        questionHistory.push({question: questionText, answer, ai: true});
+        renderHistory();
+
+        versus = result.state;
+        updateBoardControls();
+        renderVersus();
+        answerText.textContent = "Your turn. Ask a question!";
+        questionInput.focus();
+    } catch (error) {
+        answerText.textContent = "Could not reach the game server.";
+    } finally {
+        aiAnswerYes.disabled = false;
+        aiAnswerNo.disabled = false;
+    }
+}
+
+versusButton.addEventListener("click", toggleVersusPicking);
+aiAnswerYes.addEventListener("click", () => answerAIQuestion(true));
+aiAnswerNo.addEventListener("click", () => answerAIQuestion(false));
+difficultySlider.addEventListener("input", () => {
+    difficultyValue.textContent = difficultySlider.value;
+});
 
 document.getElementById("restart-button")
     .addEventListener("click", restartGame);

@@ -1031,3 +1031,90 @@ select:focus-visible {
         width: 100%;
     }
 }
+
+/* PLAY VS AI */
+
+.versus-panel {
+    background: #223b5a;
+    padding: 20px;
+    border-radius: 16px;
+    margin-bottom: 24px;
+}
+
+.versus-panel .panel-heading {
+    margin-bottom: 14px;
+}
+
+.versus-setup {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+#difficulty-slider {
+    accent-color: #ffce46;
+}
+
+#versus-button,
+.ai-answer-buttons button {
+    padding: 12px 18px;
+    border: 2px solid transparent;
+    border-radius: 30px;
+    background: #eeeeee;
+    color: #171717;
+    font-weight: 700;
+    transition: background 0.2s;
+}
+
+#versus-button:hover,
+.ai-answer-buttons button:hover:not(:disabled) {
+    background: #ffce46;
+}
+
+#versus-button.active {
+    background: #ffce46;
+}
+
+.versus-game p {
+    margin: 0 0 8px;
+}
+
+.ai-question-box {
+    margin-top: 14px;
+    background: #192e48;
+    border: 1px solid #50647d;
+    border-left: 4px solid #ffce46;
+    border-radius: 12px;
+    padding: 16px;
+}
+
+.ai-question-box[hidden],
+.versus-game[hidden],
+.versus-setup[hidden] {
+    display: none;
+}
+
+.ai-question-label {
+    color: #ffce46;
+    font-weight: 700;
+}
+
+#ai-question-text {
+    font-size: 18px;
+}
+
+.ai-answer-buttons {
+    display: flex;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.ai-answer-buttons button {
+    flex: 1;
+}
+
+/* The character the player chose in versus mode */
+.character.player-character {
+    outline: 4px solid #ffce46;
+    outline-offset: 2px;
+}

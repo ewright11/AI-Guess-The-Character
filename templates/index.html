@@ -113,6 +113,40 @@
 
     <!-- GAME CONTROLS -->
     <section class="game-panel">
+        <!-- PLAY VS AI -->
+        <div class="versus-panel">
+            <div class="panel-heading">
+                <h2>Play vs AI</h2>
+                <span id="versus-turn-label">Classic Mode</span>
+            </div>
+
+            <div id="versus-setup" class="versus-setup">
+                <label for="difficulty-slider">
+                    AI difficulty: <strong id="difficulty-value">3</strong> / 5
+                </label>
+                <input type="range" id="difficulty-slider"
+                       min="0" max="5" step="1" value="3">
+                <button type="button" id="versus-button">
+                    Play vs AI
+                </button>
+            </div>
+
+            <div id="versus-game" class="versus-game" hidden>
+                <p>You are <strong id="player-character-name"></strong></p>
+                <p>The AI has <strong id="ai-remaining-count">20</strong>
+                   characters left</p>
+
+                <div id="ai-question-box" class="ai-question-box" hidden>
+                    <p class="ai-question-label">The AI asks:</p>
+                    <p id="ai-question-text"></p>
+                    <div class="ai-answer-buttons">
+                        <button type="button" id="ai-answer-yes">✓ Yes</button>
+                        <button type="button" id="ai-answer-no">✕ No</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
         <div class="panel-heading">
             <h2>Ask a Question</h2>
             <span id="turn-label">Question 1</span>
