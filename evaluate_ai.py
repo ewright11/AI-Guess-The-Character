@@ -1,8 +1,14 @@
-
 import csv
 import time
-from ai import interpret_question
+import os
+from dotenv import load_dotenv
 
+load_dotenv()
+
+if not os.getenv("GEMINI_API_KEY"):
+    raise RuntimeError("GEMINI_API_KEY is missing from your environment.")
+
+from ai import interpret_question
 # Format: (question, expected attribute, expected value)
 # None means the question should be rejected.
 
@@ -48,7 +54,13 @@ results = []
 correct = 0
 total_time = 0
 
+api_failures = 0
+successful_response_time = 0
+
 for index, (question, attribute, value) in enumerate(TEST_CASES, 1):
+
+    if index > 1:
+        time.sleep(5)
 
     start = time.perf_counter()
 
@@ -56,6 +68,12 @@ for index, (question, attribute, value) in enumerate(TEST_CASES, 1):
 
     elapsed = time.perf_counter() - start
     total_time += elapsed
+
+    if result.get("unavailable"):
+        api_failures += 1
+        passed = False
+    else:
+        successful_response_time += elapsed
 
     if result.get("unavailable"):
         passed = False
@@ -108,6 +126,18 @@ print(f"Accuracy: {accuracy:.2f}%")
 print(f"Average response time: {average_time:.2f}s")
 print(f"Accuracy target met: {correct >= 27}")
 print(f"Response time target met: {average_time < 5}")
+
+completed_requests = len(TEST_CASES) - api_failures
+
+print(f"API failures: {api_failures}")
+print(f"Completed requests: {completed_requests}")
+
+if completed_requests > 0:
+    available_accuracy = correct / completed_requests * 100
+    successful_average = successful_response_time / completed_requests
+
+    print(f"Accuracy when available: {available_accuracy:.2f}%")
+    print(f"Successful average latency: {successful_average:.2f}s")
 
 with open("evaluation_results.csv", "w", newline="",
           encoding="utf-8") as file:
