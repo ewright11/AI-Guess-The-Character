@@ -22,6 +22,7 @@ const generateBoardButton = document.getElementById("generate-board-button");
 const categoryStatus = document.getElementById("category-status");
 const savedBoardSelect = document.getElementById("saved-board-select");
 const loadBoardButton = document.getElementById("load-board-button");
+const deleteBoardButton = document.getElementById("delete-board-button");
 
 const questionInput = document.getElementById("question-input");
 const aiFeedback = document.getElementById("ai-feedback");
@@ -324,12 +325,16 @@ async function refreshSavedBoards(selectedId = "") {
         const savedBoards = await response.json();
         savedBoardSelect.innerHTML = "";
 
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = savedBoards.length
+            ? "Select a saved board"
+            : "No saved boards yet";
+        savedBoardSelect.appendChild(placeholder);
+
         if (savedBoards.length === 0) {
-            const option = document.createElement("option");
-            option.value = "";
-            option.textContent = "No saved boards yet";
-            savedBoardSelect.appendChild(option);
             loadBoardButton.disabled = true;
+            deleteBoardButton.disabled = true;
             return;
         }
 
@@ -343,6 +348,7 @@ async function refreshSavedBoards(selectedId = "") {
         });
 
         loadBoardButton.disabled = !savedBoardSelect.value;
+        deleteBoardButton.disabled = !savedBoardSelect.value;
     } catch (error) {
         console.error("Could not load saved boards:", error);
     }
@@ -429,13 +435,8 @@ async function generateCategoryBoard() {
         resetBoardView();
         await loadGame();
         await refreshSavedBoards(result.board_id);
-        const fallbackCount = result.portrait_fallback_count || 0;
-        const portraitNote = fallbackCount
-            ? ` ${fallbackCount} portrait(s) were blocked, so labeled placeholders were used.`
-            : "";
         setCategoryStatus(
-            `Loaded ${result.character_count} characters for ${result.category}.` +
-            portraitNote
+            `Loaded ${result.character_count} characters for ${result.category}.`
         );
     } catch (error) {
         setCategoryStatus(error.message || "Board generation failed.", true);
@@ -471,6 +472,42 @@ async function loadSavedBoard() {
         setCategoryStatus(error.message || "Could not load that board.", true);
     } finally {
         loadBoardButton.disabled = !savedBoardSelect.value;
+    }
+}
+
+async function deleteSavedBoard() {
+    const boardId = savedBoardSelect.value;
+    if (!boardId) return;
+
+    const selectedOption = savedBoardSelect.selectedOptions[0];
+    const boardName = selectedOption.textContent.replace(/\s\(\d+\)$/, "");
+    if (!window.confirm(`Delete the saved board "${boardName}"? This cannot be undone.`)) {
+        return;
+    }
+
+    loadBoardButton.disabled = true;
+    deleteBoardButton.disabled = true;
+    setCategoryStatus(`Deleting the ${boardName} board…`);
+
+    try {
+        const response = await fetch(`/api/boards/${encodeURIComponent(boardId)}`, {
+            method: "DELETE"
+        });
+        const result = await response.json();
+        if (!response.ok) {
+            throw new Error(result.error || "Could not delete that board.");
+        }
+
+        await refreshSavedBoards();
+        if (result.active_board_reset) {
+            resetBoardView();
+            await loadGame();
+        }
+        setCategoryStatus(`Deleted the saved ${result.category} board.`);
+    } catch (error) {
+        setCategoryStatus(error.message || "Could not delete that board.", true);
+        loadBoardButton.disabled = !savedBoardSelect.value;
+        deleteBoardButton.disabled = !savedBoardSelect.value;
     }
 }
 
@@ -1046,11 +1083,14 @@ document.getElementById("play-again-button")
 
 generateBoardButton.addEventListener("click", generateCategoryBoard);
 loadBoardButton.addEventListener("click", loadSavedBoard);
+deleteBoardButton.addEventListener("click", deleteSavedBoard);
 savedBoardSelect.addEventListener("change", () => {
     loadBoardButton.disabled = !savedBoardSelect.value;
+    deleteBoardButton.disabled = !savedBoardSelect.value;
 });
 categoryInput.addEventListener("keydown", event => {
-    if (event.key === "Enter" && !generateBoardButton.disabled) {
+    if (event.key === "Enter" && !event.defaultPrevented
+            && !generateBoardButton.disabled) {
         generateCategoryBoard();
     }
 });

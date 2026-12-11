@@ -18,6 +18,9 @@ The schema lists every supported attribute and the values present on this board:
 
 Rules:
 - Understand ordinary paraphrases, misspellings, and informal grammar.
+- Map natural phrases to the exact schema field. For example, "black hair",
+  "hair is black", and "has black hair" map to hair_color when that field
+  exists; do not return hair for a hair_color field.
 - Do not answer yes or no yourself. Return only an attribute and one of its
   listed values; Python will check the secret character's saved facts.
 - Never invent a field or value.
@@ -100,6 +103,22 @@ def interpret_question(question, allowed_attributes=None):
         if result.get("valid") is True:
             attribute = result.get("attribute")
             value = result.get("value")
+
+            # Repair common field-name aliases before rejecting the model
+            # output. Saved custom boards use names such as hair_color and
+            # wears_glasses while players naturally say hair or glasses.
+            if isinstance(attribute, str) and attribute not in allowed_attributes:
+                normalized_attribute = attribute.strip().casefold().replace(" ", "_")
+                aliases = {
+                    "hair": "hair_color",
+                    "hair_colour": "hair_color",
+                    "glasses": "wears_glasses",
+                    "hat": "wears_hat",
+                    "beard": "has_beard"
+                }
+                canonical_attribute = aliases.get(normalized_attribute)
+                if canonical_attribute in allowed_attributes:
+                    attribute = canonical_attribute
 
             # Verify that the AI returned a real attribute.
             if (not isinstance(attribute, str)

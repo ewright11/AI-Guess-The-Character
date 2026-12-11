@@ -5,9 +5,9 @@
 - Flask serves a 20-character practice board from `data/Characters.json`.
 - A player can ask a supported yes/no question, receive an answer from the secret character's saved attributes, eliminate cards manually or automatically, make a final guess, and restart.
 - The browser now sends typed questions to `/api/interpret`. Python validates the AI's attribute/value before the game answers from saved character data. A limited phrase fallback keeps practice questions working if AI is unavailable.
-- Category boards use Gemini (`GEMINI_MODEL`) to create a roster and traits, then OpenAI (`OPENAI_MODEL`) to generate the portraits. The current image model is `gpt-image-2.6-flare`; blank model settings fall back to this model. Portraits use low quality, 1024×1024 JPEG output, and two concurrent image requests.
-- Gemini roster generation retries temporary HTTP 503 errors up to two times. OpenAI moderation refusals get one alternate family-friendly portrait prompt; a labeled placeholder is still used if both prompts are blocked.
-- A user-generated One Piece board completed and worked with typed questions. A Supernatural board was also attempted; seven portraits were blocked before the safer prompt retry was added. Recheck image results and placeholder frequency after the updated prompts are used.
+- Category boards use Gemini (`GEMINI_MODEL`) to create a roster and traits from the exact named source, then OpenAI (`OPENAI_MODEL`) to generate text-free portraits. The current image model is `gpt-image-2.6-flare`; blank model settings fall back to this model. Portraits use low quality, 1024×1024 JPEG output, and two concurrent image requests.
+- Gemini roster generation retries temporary HTTP 503 errors up to two times. OpenAI moderation refusals get one alternate family-friendly portrait prompt. If both prompts are blocked, Gemini selects distinct canon replacements from the same category, excluding every name already used. The app allows up to two replacement rounds and fails the board clearly if portraits still cannot be generated; it does not save placeholders.
+- A user-generated One Piece board completed and worked with typed questions. A Supernatural board was also attempted; seven portraits were blocked before the safe-prompt and canon-replacement workflow was added. Recheck that workflow on a newly generated board.
 - The AI opponent is not implemented yet. The 27/30 question interpretation target and full player-versus-AI end-to-end evaluation have not been recorded.
 
 ## Recommended build order
@@ -86,4 +86,4 @@ Then open <http://127.0.0.1:5000>. Keep the terminal open while playing; press `
 - Which language model and question strategy should power the AI opponent?
 - What difficulty and deterministic fallback should the AI opponent use when a model call fails?
 - Should completed boards remain JSON and image files for the course demo, or move to a small database?
-- How should the team review and report portraits that remain blocked after the safe alternate prompt?
+- How often do replacement rounds produce a complete board without placeholders, and what generation cost do they add?

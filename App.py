@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import re
+import shutil
 import uuid
 from threading import Lock
 from flask import Flask, render_template, request, jsonify, session # type: ignore
@@ -347,6 +348,51 @@ def load_board():
     return jsonify({"board_id": board_id, "category": board["category"]})
 
 
+@app.route("/api/boards/<board_id>", methods=["DELETE"])
+def delete_board(board_id):
+    if not re.fullmatch(r"[a-f0-9]{32}", board_id):
+        return jsonify({"error": "Choose a valid saved board."}), 400
+
+    board_path = BOARDS_DIR / f"{board_id}.json"
+    try:
+        with board_path.open(encoding="utf-8") as file:
+            board = json.load(file)
+    except (OSError, json.JSONDecodeError):
+        return jsonify({"error": "That saved board could not be found."}), 404
+
+    if board.get("id") != board_id:
+        return jsonify({"error": "That saved board is invalid."}), 400
+
+    image_dir = GENERATED_IMAGES_DIR / board_id
+    if image_dir.exists():
+        resolved_root = GENERATED_IMAGES_DIR.resolve()
+        resolved_image_dir = image_dir.resolve()
+        if resolved_image_dir.parent != resolved_root:
+            return jsonify({"error": "The board image path is invalid."}), 400
+        try:
+            shutil.rmtree(resolved_image_dir)
+        except OSError:
+            app.logger.exception("Could not remove generated images for board %s", board_id)
+            return jsonify({"error": "Could not delete this board's images."}), 500
+
+    try:
+        board_path.unlink()
+    except OSError:
+        app.logger.exception("Could not remove saved board %s", board_id)
+        return jsonify({"error": "Could not delete this saved board."}), 500
+
+    active_board_deleted = session.get("board_id") == board_id
+    if active_board_deleted:
+        session.clear()
+        save_game(GuessWhoGame(characters))
+
+    return jsonify({
+        "deleted": True,
+        "category": board.get("category", "Saved board"),
+        "active_board_reset": active_board_deleted
+    })
+
+
 @app.route("/api/boards/generate", methods=["POST"])
 def create_board():
     data = request.get_json(silent=True) or {}
@@ -413,11 +459,7 @@ def create_board():
     return jsonify({
         "board_id": board_id,
         "category": board["category"],
-        "character_count": len(board["characters"]),
-        "portrait_fallback_count": sum(
-            character.get("portrait_status") == "placeholder"
-            for character in board["characters"]
-        )
+        "character_count": len(board["characters"])
     })
 
 

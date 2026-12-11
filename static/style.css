@@ -958,7 +958,8 @@ select:focus-visible {
 }
 
 #generate-board-button,
-#load-board-button {
+#load-board-button,
+#delete-board-button {
     border: 0;
     border-radius: 10px;
     background: #ffce46;
@@ -974,13 +975,19 @@ select:focus-visible {
     color: white;
 }
 
+#delete-board-button {
+    background: #9f3f4b;
+    color: white;
+}
+
 #generate-board-button:disabled,
-#load-board-button:disabled {
+#load-board-button:disabled,
+#delete-board-button:disabled {
     opacity: 0.55;
     cursor: not-allowed;
 }
 
-.generation-cost {
+.category-hint {
     margin: 12px 0;
     color: #bac9dc;
     font-size: 12px;
@@ -1027,7 +1034,8 @@ select:focus-visible {
     }
 
     #generate-board-button,
-    #load-board-button {
+    #load-board-button,
+    #delete-board-button {
         width: 100%;
     }
 }

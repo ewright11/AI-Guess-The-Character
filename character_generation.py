@@ -1,7 +1,6 @@
 """Create reusable character boards with Gemini and OpenAI."""
 
 import base64
-from html import escape
 import json
 import os
 import random
@@ -19,6 +18,7 @@ load_dotenv()
 
 BOARD_SIZE = 20
 IMAGE_WORKERS = 2
+MAX_REPLACEMENT_ROUNDS = 2
 IMAGE_MODEL = (
     os.getenv("OPENAI_IMAGE_MODEL")
     or os.getenv("OPENAI_MODEL")
@@ -28,10 +28,15 @@ IMAGE_QUALITY = os.getenv("OPENAI_IMAGE_QUALITY") or "low"
 
 ROSTER_INSTRUCTIONS = """
 Create a Guess Who board for the user's category.
-If the category names a fictional universe, choose recognizable characters
-from that universe. Otherwise, create distinct characters that clearly fit
-the requested topic. Do not repeat characters or invent multiple versions of
-the same person.
+Treat the category as the exact film, TV series, book, game, or franchise the
+user named. Every character must canonically appear in that exact source.
+Never borrow a character from a different work just because the name or theme
+matches. For example, when the category is Supernatural, use the Lucifer who
+appears in Supernatural, not characters from the separate Lucifer TV series.
+Prefer named canon characters and use minor canon characters if needed; never
+invent characters to reach the requested count. If the category is ambiguous,
+favor the best-known film, show, or franchise meaning. Do not repeat characters
+or invent multiple versions of the same person.
 
 Return exactly the requested number of characters as JSON. Use these exact
 keys for every character: name, description, visual_description,
@@ -45,10 +50,10 @@ portrait_prompt, and traits. Example:
 "wears_glasses":false,"wears_hat":false,"has_beard":false,
 "crew":"...","special_power":"...","rank":"..."}}
 The portrait prompt must describe a single square, front-facing, shoulders-up
-character portrait on a simple uncluttered backdrop.
-Make the visible hair, eyes, headwear, glasses, beard, and clothing details in
-the prompt agree with the traits and description. Do not put text or labels in
-the image.
+character portrait on a simple uncluttered backdrop. Make visible hair, eyes,
+headwear, glasses, beard, and clothing agree with the traits and description.
+Every portrait must contain no writing of any kind: no character name, letters,
+numbers, title, caption, label, watermark, logo, or signature.
 
 Every traits object must contain these same scalar fields with the same data
 types: gender (string), hair_color (string), eye_color (string), species
@@ -83,29 +88,14 @@ def _is_openai_moderation_block(error):
     return "safety system" in message or "moderation_blocked" in message
 
 
-def _placeholder_portrait(name):
-    initials = "".join(
-        word[0] for word in name.split()[:2] if word
-    ).upper() or "?"
-    safe_name = escape(name[:32])
-    safe_initials = escape(initials)
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" '
-        'role="img" aria-label="Portrait unavailable for ' + safe_name + '">'
-        '<rect width="512" height="512" rx="40" fill="#e8e2f4"/>'
-        '<circle cx="256" cy="190" r="92" fill="#8a7aa8"/>'
-        '<path d="M92 480c8-112 70-170 164-170s156 58 164 170" '
-        'fill="#8a7aa8"/>'
-        '<circle cx="256" cy="215" r="130" fill="#ffffff" '
-        'fill-opacity=".82"/>'
-        '<text x="256" y="250" text-anchor="middle" '
-        'font-family="sans-serif" font-size="100" font-weight="700" '
-        'fill="#514465">' + safe_initials + '</text>'
-        '<text x="256" y="430" text-anchor="middle" '
-        'font-family="sans-serif" font-size="27" fill="#514465">'
-        'Portrait unavailable</text></svg>'
-    )
-    return svg.encode("utf-8")
+def _is_gemini_deadline_error(error, status=None):
+    if status == 504:
+        return True
+    message = str(getattr(error, "message", "") or error).casefold()
+    return any(marker in message for marker in (
+        "deadline expired", "deadline_exceeded", "gateway_timeout",
+        "timed out", "timeout"
+    ))
 
 
 CORE_STRING_TRAITS = (
@@ -179,12 +169,35 @@ def _gemini_failure(error, stage, model):
 
 
 def _parse_roster(response_text, board_size):
-    try:
-        payload = json.loads(response_text)
-    except (TypeError, json.JSONDecodeError) as error:
+    if not isinstance(response_text, str):
         raise BoardGenerationError(
             "The AI returned an unreadable character list. Please try again."
-        ) from error
+        )
+
+    text = response_text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE)
+
+    payload = None
+    parse_error = None
+    decoder = json.JSONDecoder()
+    for candidate in (text, re.sub(r",\s*([}\]])", r"\1", text)):
+        try:
+            payload = json.loads(candidate)
+            break
+        except json.JSONDecodeError as error:
+            parse_error = error
+            start = candidate.find("{")
+            if start >= 0:
+                try:
+                    payload, _ = decoder.raw_decode(candidate[start:])
+                    break
+                except json.JSONDecodeError as nested_error:
+                    parse_error = nested_error
+    if payload is None:
+        raise BoardGenerationError(
+            "The AI returned an unreadable character list. Please try again."
+        ) from parse_error
 
     roster = payload.get("characters") if isinstance(payload, dict) else None
     if not isinstance(roster, list) or len(roster) != board_size:
@@ -322,6 +335,57 @@ def _parse_roster(response_text, board_size):
     return cleaned
 
 
+def _replacement_roster(client, model, types, category, count, excluded_names):
+    request = (
+        f"Return exactly {count} replacement characters from the official "
+        f"canon of {category!r}. Use only real characters that appear in "
+        "that film, series, book, or franchise. Do not invent characters. "
+        "Choose recognizable, visually distinct characters and do not use "
+        "any name from this excluded list: "
+        + json.dumps(sorted(excluded_names), ensure_ascii=False)
+        + ". Return the same JSON shape and trait fields required by the "
+        "system instructions."
+    )
+    config = types.GenerateContentConfig(
+        system_instruction=ROSTER_INSTRUCTIONS,
+        response_mime_type="application/json",
+        temperature=0.4
+    )
+    for attempt in range(3):
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=request,
+                config=config
+            )
+            break
+        except Exception as error:
+            status = getattr(error, "code", None) or getattr(
+                error, "status_code", None
+            )
+            if status != 503 or attempt == 2:
+                raise BoardGenerationError(
+                    _gemini_failure(error, "select replacement characters", model)
+                ) from error
+            delay = (2 ** attempt) + random.uniform(0, 0.5)
+            print(f"Gemini replacement roster returned 503; retrying in {delay:.1f}s.")
+            time.sleep(delay)
+
+    replacements = _parse_roster(
+        getattr(response, "text", None), count
+    )
+    seen_names = {name.casefold() for name in excluded_names}
+    for replacement in replacements:
+        normalized_name = replacement["name"].casefold()
+        if normalized_name in seen_names:
+            raise BoardGenerationError(
+                "Gemini repeated a character while replacing a blocked "
+                "portrait. Please try the board again."
+            )
+        seen_names.add(normalized_name)
+    return replacements
+
+
 def _image_bytes(client, prompt):
     try:
         response = client.images.generate(
@@ -413,6 +477,9 @@ def generate_character_board(
         from openai import OpenAI
 
         roster_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        fallback_roster_model = os.getenv(
+            "GEMINI_FALLBACK_MODEL", "gemini-3.8-flash"
+        ).strip()
         client = genai.Client(
             api_key=os.environ["GEMINI_API_KEY"],
             http_options=types.HttpOptions(timeout=120000)
@@ -426,31 +493,67 @@ def generate_character_board(
             "this category, supplied as literal text: "
             + json.dumps(category, ensure_ascii=False)
         )
-        roster_config = types.GenerateContentConfig(
-            system_instruction=ROSTER_INSTRUCTIONS,
-            response_mime_type="application/json",
-            temperature=0.4
-        )
-        for attempt in range(3):
-            try:
-                roster_response = client.models.generate_content(
-                    model=roster_model,
-                    contents=roster_contents,
-                    config=roster_config
-                )
+        roster_models = [roster_model]
+        if fallback_roster_model and fallback_roster_model != roster_model:
+            roster_models.append(fallback_roster_model)
+
+        last_roster_error = None
+        for model_index, model in enumerate(roster_models):
+            roster_config = types.GenerateContentConfig(
+                system_instruction=ROSTER_INSTRUCTIONS,
+                response_mime_type="application/json",
+                temperature=0.4
+            )
+            for attempt in range(3):
+                try:
+                    roster_response = client.models.generate_content(
+                        model=model,
+                        contents=roster_contents,
+                        config=roster_config
+                    )
+                    if model != roster_model:
+                        print(f"Gemini roster succeeded using fallback model {model}.")
+                    last_roster_error = None
+                    break
+                except Exception as error:
+                    status = getattr(error, "code", None) or getattr(
+                        error, "status_code", None
+                    )
+                    try:
+                        status = int(status)
+                    except (TypeError, ValueError):
+                        status = None
+                    last_roster_error = error
+                    deadline_error = _is_gemini_deadline_error(error, status)
+                    if status != 503 and not deadline_error:
+                        raise
+                    if deadline_error and model_index < len(roster_models) - 1:
+                        print(
+                            f"Gemini roster model {model} hit its deadline; "
+                            "switching to the fallback model."
+                        )
+                        break
+                    if deadline_error and attempt >= 1:
+                        break
+                    if attempt < 2:
+                        delay = (1 if deadline_error else 2 ** attempt) + random.uniform(0, 0.5)
+                        print(
+                            f"Gemini roster request on {model} timed out or "
+                            f"returned HTTP {status or 'unknown'}; "
+                            f"retrying in {delay:.1f}s "
+                            f"(attempt {attempt + 2}/3)."
+                        )
+                        time.sleep(delay)
+
+            if last_roster_error is None:
                 break
-            except Exception as error:
-                status = getattr(error, "code", None) or getattr(
-                    error, "status_code", None
-                )
-                if status != 503 or attempt == 2:
-                    raise
-                delay = (2 ** attempt) + random.uniform(0, 0.5)
+            if model_index < len(roster_models) - 1:
                 print(
-                    "Gemini roster request returned 503; "
-                    f"retrying in {delay:.1f}s (attempt {attempt + 2}/3)."
+                    f"Gemini roster model {model} remained unavailable; "
+                    f"trying fallback model {roster_models[model_index + 1]}."
                 )
-                time.sleep(delay)
+        if last_roster_error is not None:
+            raise last_roster_error
     except BoardGenerationError:
         raise
     except ImportError as error:
@@ -463,25 +566,66 @@ def generate_character_board(
             _gemini_failure(
                 error,
                 "create the character list",
-                os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+                model if "model" in locals() else roster_model
             )
         ) from error
 
-    roster = _parse_roster(getattr(roster_response, "text", None), BOARD_SIZE)
+    try:
+        roster = _parse_roster(
+            getattr(roster_response, "text", None), BOARD_SIZE
+        )
+    except BoardGenerationError as error:
+        if "unreadable character list" not in str(error).casefold():
+            raise
+        print("Gemini returned malformed roster JSON; requesting one clean retry.")
+        try:
+            retry_response = client.models.generate_content(
+                model=roster_model,
+                contents=(
+                    roster_contents + "\nYour previous response was not "
+                    "valid JSON. Return only a valid JSON object with a "
+                    "characters array containing exactly 20 entries."
+                ),
+                config=roster_config
+            )
+        except Exception as retry_error:
+            raise BoardGenerationError(
+                _gemini_failure(
+                    retry_error,
+                    "retry the character list",
+                    roster_model
+                )
+            ) from retry_error
+        roster = _parse_roster(
+            getattr(retry_response, "text", None), BOARD_SIZE
+        )
     board_dir = Path(portraits_dir) / board_id
     board_dir.mkdir(parents=True, exist_ok=False)
     created_images = []
 
     try:
-        started = 0
+        active_requests = 0
         progress_lock = Lock()
 
-        def generate_portrait(character):
-            nonlocal started
+        def generate_image(prompt):
+            nonlocal active_requests
             with progress_lock:
-                started += 1
+                active_requests += 1
                 if progress_callback:
-                    progress_callback(completed, BOARD_SIZE, started)
+                    progress_callback(
+                        completed, BOARD_SIZE, completed + active_requests
+                    )
+            try:
+                return _image_bytes(image_client, prompt)
+            finally:
+                with progress_lock:
+                    active_requests -= 1
+                    if progress_callback:
+                        progress_callback(
+                            completed, BOARD_SIZE, completed + active_requests
+                        )
+
+        def generate_portrait(character):
             prompt = (
                 "Draw a family-friendly, non-photorealistic 2D anime-style "
                 "Guess Who avatar. Show only a calm shoulders-up portrait "
@@ -490,10 +634,12 @@ def generate_character_board(
                 "Fictional category: " + category + ". Match these visible "
                 "face, hair, and everyday clothing details: "
                 + character["visual_description"] + ". No weapons, props, "
-                "logos, text, action, blood, injuries, or threatening pose."
+                "action, blood, injuries, or threatening pose. The image must "
+                "be completely text-free: do not draw names, letters, numbers, "
+                "titles, captions, labels, watermarks, logos, or signatures."
             )
             try:
-                image = _image_bytes(image_client, prompt)
+                image = generate_image(prompt)
             except PortraitModerationBlocked:
                 safe_retry_prompt = (
                     "Illustrate a gentle, child-appropriate, clearly "
@@ -503,20 +649,17 @@ def generate_character_board(
                     "expression. Show only distinctive hairstyle, face, and "
                     "ordinary clothing from this description: "
                     + character["visual_description"] + ". No weapons, "
-                    "props, logos, text, violence, blood, injuries, or "
-                    "realistic human likeness."
+                    "props, violence, blood, injuries, or realistic human "
+                    "likeness. Do not draw any text, name, letters, numbers, "
+                    "label, caption, logo, watermark, or signature."
                 )
                 try:
-                    image = _image_bytes(image_client, safe_retry_prompt)
+                    image = generate_image(safe_retry_prompt)
                     character["portrait_status"] = "safe_retry"
                 except PortraitModerationBlocked:
-                    print(
-                        "OpenAI blocked both safe portrait prompts; using "
-                        f"a labeled placeholder for {character['name']}."
-                    )
-                    character["portrait_status"] = "placeholder"
-                    image = (_placeholder_portrait(character["name"]), ".svg")
-            return character["id"], image
+                    print(f"OpenAI blocked both portrait prompts for {character['name']}.")
+                    return character["id"], (None, None), True
+            return character["id"], image, False
 
         if progress_callback:
             progress_callback(0, BOARD_SIZE, 0)
@@ -526,16 +669,22 @@ def generate_character_board(
         # other 19 requests. This avoids a failed quota/access check becoming
         # a full board's worth of failed requests.
         first_character = roster[0]
-        character_id, (image_data, extension) = generate_portrait(first_character)
+        blocked_characters = []
+        character_id, (image_data, extension), blocked = generate_portrait(first_character)
         if character_id != first_character["id"]:
             raise BoardGenerationError("A portrait did not match its character.")
-        filename = f"{character_id:02d}{extension}"
-        (board_dir / filename).write_bytes(image_data)
-        created_images.append(filename)
-        first_character["image"] = f"Generated/{board_id}/{filename}"
-        completed += 1
-        if progress_callback:
-            progress_callback(completed, BOARD_SIZE, started)
+        if blocked:
+            blocked_characters.append(first_character)
+        else:
+            filename = f"{character_id:02d}{extension}"
+            (board_dir / filename).write_bytes(image_data)
+            created_images.append(filename)
+            first_character["image"] = f"Generated/{board_id}/{filename}"
+            completed += 1
+            if progress_callback:
+                progress_callback(
+                    completed, BOARD_SIZE, completed + active_requests
+                )
 
         with ThreadPoolExecutor(max_workers=IMAGE_WORKERS) as executor:
             remaining_characters = iter(roster[1:])
@@ -554,26 +703,91 @@ def generate_character_board(
                     failed.result()
                 for future in finished:
                     character = futures.pop(future)
-                    character_id, (image_data, extension) = future.result()
+                    character_id, (image_data, extension), blocked = future.result()
                     if character_id != character["id"]:
                         raise BoardGenerationError(
                             "A portrait did not match its character."
                         )
-                    filename = f"{character_id:02d}{extension}"
-                    (board_dir / filename).write_bytes(image_data)
-                    created_images.append(filename)
-                    character["image"] = (
-                        f"Generated/{board_id}/{filename}"
-                    )
-                    completed += 1
-                    if progress_callback:
-                        progress_callback(completed, BOARD_SIZE, started)
+                    if blocked:
+                        blocked_characters.append(character)
+                    else:
+                        filename = f"{character_id:02d}{extension}"
+                        (board_dir / filename).write_bytes(image_data)
+                        created_images.append(filename)
+                        character["image"] = (
+                            f"Generated/{board_id}/{filename}"
+                        )
+                        completed += 1
+                        if progress_callback:
+                            progress_callback(
+                                completed, BOARD_SIZE, completed + active_requests
+                            )
 
                     next_character = next(remaining_characters, None)
                     if next_character is not None:
                         futures[executor.submit(
                             generate_portrait, next_character
                         )] = next_character
+
+        used_names = {character["name"].casefold() for character in roster}
+        for replacement_round in range(MAX_REPLACEMENT_ROUNDS):
+            if not blocked_characters:
+                break
+            print(
+                f"Requesting {len(blocked_characters)} distinct character "
+                f"replacement(s), round {replacement_round + 1}."
+            )
+            replacements = _replacement_roster(
+                client,
+                roster_model,
+                types,
+                category,
+                len(blocked_characters),
+                used_names
+            )
+            next_blocked = []
+            for old_character, replacement in zip(blocked_characters, replacements):
+                replacement["id"] = old_character["id"]
+                expected_traits = old_character["traits"]
+                replacement_traits = replacement["traits"]
+                replacement["traits"] = {
+                    key: (
+                        replacement_traits[key]
+                        if key in replacement_traits
+                        and type(replacement_traits[key]) is type(expected)
+                        else (False if type(expected) is bool else "unknown")
+                    )
+                    for key, expected in expected_traits.items()
+                }
+                used_names.add(replacement["name"].casefold())
+                roster[old_character["id"] - 1] = replacement
+                character_id, (image_data, extension), still_blocked = (
+                    generate_portrait(replacement)
+                )
+                if still_blocked:
+                    next_blocked.append(replacement)
+                    continue
+                if character_id != replacement["id"]:
+                    raise BoardGenerationError(
+                        "A replacement portrait did not match its character."
+                    )
+                filename = f"{character_id:02d}{extension}"
+                (board_dir / filename).write_bytes(image_data)
+                created_images.append(filename)
+                replacement["image"] = f"Generated/{board_id}/{filename}"
+                completed += 1
+                if progress_callback:
+                    progress_callback(
+                        completed, BOARD_SIZE, completed + active_requests
+                    )
+            blocked_characters = next_blocked
+
+        if blocked_characters:
+            raise BoardGenerationError(
+                f"OpenAI blocked portraits for {len(blocked_characters)} "
+                "replacement character(s) after two replacement rounds. "
+                "Try generating the board again."
+            )
 
         board = {
             "id": board_id,

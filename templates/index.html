@@ -46,10 +46,9 @@
                 Generate Board
             </button>
         </div>
-        <p class="generation-cost">
-            Generates 20 portraits. Gemini image generation currently has no
-            free tier and costs about $0.67 per 20-image board at 1K rates.
-            <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer">Check current pricing</a>.
+        <p class="category-hint">
+            Be specific about the source, such as “Finding Nemo (Pixar movie)”
+            or “Supernatural (TV show),” so the board uses the right characters.
         </p>
         <p id="category-status" class="category-status" role="status" aria-live="polite"></p>
 
@@ -60,6 +59,9 @@
             </select>
             <button type="button" id="load-board-button" disabled>
                 Load Board
+            </button>
+            <button type="button" id="delete-board-button" disabled>
+                Delete Board
             </button>
         </div>
     </section>
