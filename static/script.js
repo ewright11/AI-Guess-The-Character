@@ -35,6 +35,8 @@ const guessModeButton = document.getElementById("guess-mode-button");
 const boardInstructions = document.getElementById("board-instructions");
 
 const versusTurnLabel = document.getElementById("versus-turn-label");
+const modeBannerTitle = document.getElementById("mode-banner-title");
+const modeBannerDetail = document.getElementById("mode-banner-detail");
 const versusSetup = document.getElementById("versus-setup");
 const versusGame = document.getElementById("versus-game");
 const versusButton = document.getElementById("versus-button");
@@ -791,6 +793,10 @@ async function restartGame() {
             .classList.add("hidden");
 
         await loadGame();
+        
+        // New games start in Versus Mode: pick a character,
+        // or press Cancel to play in Practice Mode instead.
+        toggleVersusPicking();
     } catch (error) {
         answerText.textContent =
             "Could not restart the game.";
@@ -888,6 +894,8 @@ function renderVersus() {
     versusButton.textContent = pickingCharacter ? "Cancel" : "Play vs AI";
     versusButton.classList.toggle("active", pickingCharacter);
 
+    document.body.classList.toggle("versus-mode", versus !== null);
+
     if (!versus) {
 
         // Hide and reset the character sidebar.
@@ -896,7 +904,11 @@ function renderVersus() {
         sidebarCharacterName.textContent = "";
 
         versusTurnLabel.textContent =
-            pickingCharacter ? "Pick Your Character" : "Classic Mode";
+            pickingCharacter ? "Pick Your Character" : "Practice Mode";
+        modeBannerTitle.textContent = "Practice Mode";
+        modeBannerDetail.textContent = pickingCharacter
+            ? "Pick a character to play vs the AI, or press Cancel to practice"
+            : "Find the hidden character";
         return;
     }
 
@@ -930,6 +942,11 @@ function renderVersus() {
 
     versusTurnLabel.textContent =
         gameOver ? "Game Over" : aiTurn ? "AI's Turn" : "Your Turn";
+
+    modeBannerTitle.textContent = "⚔ Versus Mode";
+    modeBannerDetail.textContent =
+        `You are ${playerCharacterName.textContent} · ` +
+        versusTurnLabel.textContent;
 
     aiQuestionBox.hidden = !(aiTurn && versus.ai_question);
     aiQuestionText.textContent = versus.ai_question || "";

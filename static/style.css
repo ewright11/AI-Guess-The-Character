@@ -1212,3 +1212,36 @@ select:focus-visible {
     }
 }
 
+/* MODE BANNER */
+
+.mode-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    padding: 14px 22px;
+    border-radius: 16px;
+    background: #223b5a;
+    border: 2px solid #405773;
+    color: #eef2f7;
+    font-weight: 700;
+    margin-bottom: -16px;
+}
+
+.mode-banner-title {
+    font-size: 20px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+}
+
+.versus-mode .mode-banner {
+    background: #ffce46;
+    border-color: #ffe08a;
+    color: #16283f;
+}
+
+/* Gold board frame while playing against the AI */
+.versus-mode .board-section {
+    border-color: #ffce46;
+}
