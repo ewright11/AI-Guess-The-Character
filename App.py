@@ -282,6 +282,27 @@ def ask_open_question():
 
     save_game(game)
     return jsonify({**recorded, "answer": result["answer"]})
+    
+@app.route("/api/debug/secret")
+def debug_secret():
+    """Demo helper: view or set the secret character.
+    Only works while Flask is running in debug mode."""
+    if not app.debug:
+        return jsonify({"error": "Not found."}), 404
+
+    game = get_game()
+    name = request.args.get("name", "").strip().casefold()
+    if name:
+        match = next(
+            (c for c in game.characters if c["name"].casefold() == name),
+            None
+        )
+        if match is None:
+            return jsonify({"error": "No character with that name."}), 404
+        game.secret = match
+        save_game(game)
+
+    return jsonify({"secret": game.secret["name"]})
 
 @app.route("/api/interpret", methods=["POST"])
 def interpret():
