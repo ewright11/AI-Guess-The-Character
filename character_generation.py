@@ -18,7 +18,11 @@ load_dotenv()
 
 BOARD_SIZE = 20
 IMAGE_WORKERS = 2
-MAX_REPLACEMENT_ROUNDS = 2
+MAX_REPLACEMENT_ROUNDS = 1
+# Stop the whole board once this many characters have had both portrait
+# prompts blocked. Categories that hit this limit are almost always blocked
+# for nearly every character, so continuing only wastes requests.
+MAX_BLOCKED_PORTRAITS = 5
 IMAGE_MODEL = (
     os.getenv("OPENAI_IMAGE_MODEL")
     or os.getenv("OPENAI_MODEL")
@@ -334,6 +338,21 @@ def _parse_roster(response_text, board_size):
 
     return cleaned
 
+def _blocked_portraits_error(category, blocked_names, after_replacements=False):
+    """Explain why portrait generation stopped, without suggesting
+    that simply trying the same category again will work."""
+    shown = ", ".join(blocked_names)
+    stopped = (
+        "even after trying replacement characters"
+        if after_replacements else "so board generation stopped early"
+    )
+    return BoardGenerationError(
+        f"OpenAI's image filter blocked portraits for {len(blocked_names)} "
+        f"characters ({shown}), {stopped}. This usually happens when a "
+        "category's characters have closely protected designs, so "
+        f"generating {category!r} again will likely be blocked too. "
+        "Try a different category."
+    )
 
 def _replacement_roster(client, model, types, category, count, excluded_names):
     request = (
@@ -670,11 +689,20 @@ def generate_character_board(
         # a full board's worth of failed requests.
         first_character = roster[0]
         blocked_characters = []
+        # Every character whose portrait was blocked, including replacements.
+        blocked_names = []
+
+        def record_blocked(character):
+            blocked_names.append(character["name"])
+            if len(blocked_names) >= MAX_BLOCKED_PORTRAITS:
+                raise _blocked_portraits_error(category, blocked_names)
+
         character_id, (image_data, extension), blocked = generate_portrait(first_character)
         if character_id != first_character["id"]:
             raise BoardGenerationError("A portrait did not match its character.")
         if blocked:
             blocked_characters.append(first_character)
+            record_blocked(first_character)
         else:
             filename = f"{character_id:02d}{extension}"
             (board_dir / filename).write_bytes(image_data)
@@ -710,6 +738,7 @@ def generate_character_board(
                         )
                     if blocked:
                         blocked_characters.append(character)
+                        record_blocked(character)
                     else:
                         filename = f"{character_id:02d}{extension}"
                         (board_dir / filename).write_bytes(image_data)
@@ -766,6 +795,7 @@ def generate_character_board(
                 )
                 if still_blocked:
                     next_blocked.append(replacement)
+                    record_blocked(replacement)
                     continue
                 if character_id != replacement["id"]:
                     raise BoardGenerationError(
@@ -783,10 +813,8 @@ def generate_character_board(
             blocked_characters = next_blocked
 
         if blocked_characters:
-            raise BoardGenerationError(
-                f"OpenAI blocked portraits for {len(blocked_characters)} "
-                "replacement character(s) after two replacement rounds. "
-                "Try generating the board again."
+            raise _blocked_portraits_error(
+                category, blocked_names, after_replacements=True
             )
 
         board = {
